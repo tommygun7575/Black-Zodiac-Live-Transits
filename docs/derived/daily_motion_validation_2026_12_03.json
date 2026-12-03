@@ -1,0 +1,218 @@
+{
+  "file": "docs/feed_overlay_2026_12_03.json",
+  "engine_version": "ZodiacOracle.DailyTransit.v3",
+  "generated_at_utc": "2026-12-03T10:01:38.806527+00:00",
+  "validated_at_utc": "2026-12-03T10:02:05.999678+00:00",
+  "all_passed": true,
+  "summary": {
+    "coverage": 1.0,
+    "resolved": "78/78",
+    "fixed_star_station_true": 0,
+    "fixed_star_motion_station": 0,
+    "null_longitude_speed_count": 41,
+    "null_longitude_speed_station_eligible": 38,
+    "null_longitude_speed_aether": 3,
+    "daily_station_items": 5
+  },
+  "checks": [
+    {
+      "check": "coverage_78_of_78",
+      "result": "PASS",
+      "detail": "78/78 coverage=1.0 missing=[]"
+    },
+    {
+      "check": "fixed_star_station_true_count_zero",
+      "result": "PASS",
+      "detail": {
+        "count": 0,
+        "bodies": []
+      }
+    },
+    {
+      "check": "fixed_star_motion_status_station_count_zero",
+      "result": "PASS",
+      "detail": {
+        "count": 0
+      }
+    },
+    {
+      "check": "fixed_stars_motion_fixed_station_false",
+      "result": "PASS",
+      "detail": {
+        "fixed_stars": 19,
+        "violations": []
+      }
+    },
+    {
+      "check": "aether_sun_moon_nodes_never_station",
+      "result": "PASS",
+      "detail": {
+        "violations": []
+      }
+    },
+    {
+      "check": "null_speed_explicit_unresolved_not_fabricated",
+      "result": "PASS",
+      "detail": {
+        "null_speed_count": 41,
+        "violations": [],
+        "positions_dropped": [],
+        "null_speed_bodies": [
+          "2002 AW197",
+          "2003 VS2",
+          "Aetheric_Elemental_Balance",
+          "Aetheric_Jovian_Arc",
+          "Aetheric_SunMoon_Midpoint",
+          "Amor",
+          "Amphitrite",
+          "Aphrodite",
+          "Asbolus",
+          "Astraea",
+          "Aura",
+          "Bacchus",
+          "Chariklo",
+          "Cupido",
+          "Destinn",
+          "Eris",
+          "Eros",
+          "Euphrosyne",
+          "Gonggong",
+          "Haumea",
+          "Hekate",
+          "Hidalgo",
+          "Huya",
+          "Hygiea",
+          "Hylonome",
+          "Ixion",
+          "Karma",
+          "Makemake",
+          "Merlin",
+          "Nemesis",
+          "Nessus",
+          "Orcus",
+          "Panacea",
+          "Pholus",
+          "Psyche",
+          "Quaoar",
+          "Salacia",
+          "Sappho",
+          "Sedna",
+          "Typhon",
+          "Varuna"
+        ]
+      }
+    },
+    {
+      "check": "stations_items_eligible_only",
+      "result": "PASS",
+      "detail": {
+        "items": [
+          "Ceres:retrograde",
+          "Chiron:retrograde",
+          "Neptune:retrograde",
+          "Saturn:retrograde",
+          "Uranus:retrograde"
+        ],
+        "violations": []
+      }
+    },
+    {
+      "check": "major_body_speed_and_retrograde",
+      "result": "PASS",
+      "detail": {
+        "tolerance_deg_per_day": 0.01,
+        "bodies": {
+          "Sun": {
+            "longitude_speed": 1.0142239489838707,
+            "retrograde": false,
+            "motion_status": "direct",
+            "swiss_speed": 1.014224,
+            "abs_diff": 0.0
+          },
+          "Moon": {
+            "longitude_speed": 12.869246260702377,
+            "retrograde": false,
+            "motion_status": "direct",
+            "swiss_speed": 12.869244,
+            "abs_diff": 2e-06
+          },
+          "Mercury": {
+            "longitude_speed": 1.484511249720085,
+            "retrograde": false,
+            "motion_status": "direct",
+            "swiss_speed": 1.484511,
+            "abs_diff": 0.0
+          },
+          "Venus": {
+            "longitude_speed": 0.6160313116428867,
+            "retrograde": false,
+            "motion_status": "direct",
+            "swiss_speed": 0.616032,
+            "abs_diff": 0.0
+          },
+          "Mars": {
+            "longitude_speed": 0.3566320343646511,
+            "retrograde": false,
+            "motion_status": "direct",
+            "swiss_speed": 0.356632,
+            "abs_diff": 0.0
+          },
+          "Jupiter": {
+            "longitude_speed": 0.031202889400169725,
+            "retrograde": false,
+            "motion_status": "direct",
+            "swiss_speed": 0.031203,
+            "abs_diff": 0.0
+          },
+          "Saturn": {
+            "longitude_speed": -0.013798427994602742,
+            "retrograde": true,
+            "motion_status": "retrograde",
+            "swiss_speed": -0.013798,
+            "abs_diff": 0.0
+          },
+          "Uranus": {
+            "longitude_speed": -0.04155432564148209,
+            "retrograde": true,
+            "motion_status": "retrograde",
+            "swiss_speed": -0.041554,
+            "abs_diff": 0.0
+          },
+          "Neptune": {
+            "longitude_speed": -0.005486758669438918,
+            "retrograde": true,
+            "motion_status": "retrograde",
+            "swiss_speed": -0.005487,
+            "abs_diff": 0.0
+          },
+          "Pluto": {
+            "longitude_speed": 0.02149065531173376,
+            "retrograde": false,
+            "motion_status": "direct",
+            "swiss_speed": 0.021491,
+            "abs_diff": 0.0
+          }
+        },
+        "error": null
+      }
+    },
+    {
+      "check": "harmonics_scoped_sky_geometry",
+      "result": "PASS",
+      "detail": {
+        "rows": 275
+      }
+    },
+    {
+      "check": "natal_blocks_reference_only",
+      "result": "PASS",
+      "detail": {
+        "blocks": [
+          "natal_chart",
+          "houses_and_angles",
+          "arabic_parts"
+        ]
+      }
+    }
+  ]
+}
