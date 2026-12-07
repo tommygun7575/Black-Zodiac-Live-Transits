@@ -1,0 +1,42 @@
+name: Stage verified nine-month candidate on release branch
+on:
+  push:
+    branches:
+      - onyx/nine-month-stable-validation
+    paths:
+      - .github/workflows/stage_nine_month_candidate.yml
+jobs:
+  stage:
+    if: github.ref == 'refs/heads/onyx/nine-month-stable-validation'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Download only the pinned previously validated action artifact
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: tommygun7575/Black-Zodiac-Live-Transits
+          run-id: 47916698704
+          name: nine-month-release-candidate
+          path: candidate
+      - name: Verify exact raw, archive and report before staging
+        run: |
+          set -euo pipefail
+          cd candidate
+          sha256sum -c <<'CHECK'
+          4bc6fa41315dfbe1ec9542b2d5b3a44b476e676e7811140057a961b6a6e4ea97  feed_overlay_9month.json
+          4bc6fa41315dfbe1ec9542b2d5b3a44b476e676e7811140057a961b6a6e4ea97  feed_overlay_9month_Dec-07-2026_12-55PM_Pacific.json
+          ef3d5acfcb8e468c52cd3794e780aa475c78e50fe2b1f82bee86d0ff14fd3e39  nine_month_coverage.json
+          CHECK
+          cmp feed_overlay_9month.json feed_overlay_9month_Dec-07-2026_12-55PM_Pacific.json
+          test ! -e ../docs/feed_overlay_9month_Dec-07-2026_12-55PM_Pacific.json
+          cp feed_overlay_9month.json feed_overlay_9month_Dec-07-2026_12-55PM_Pacific.json nine_month_coverage.json ../docs/
+          cd ..
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -- docs/feed_overlay_9month.json docs/feed_overlay_9month_Dec-07-2026_12-55PM_Pacific.json docs/nine_month_coverage.json
+          git commit -m "Stage exact validated nine-month release candidate"
+          git push origin HEAD:refs/heads/onyx/nine-month-stable-validation
