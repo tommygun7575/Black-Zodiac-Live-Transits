@@ -637,7 +637,7 @@ class TestGenerateFeed6Month(unittest.TestCase):
             self.assertEqual('{"ok":true}', out.read_text(encoding="utf-8"))
 
     def test_range_request_not_per_date(self):
-        dt_list = [datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc) + datetime.timedelta(days=i) for i in range(5)]
+        dt_list = [datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc) + datetime.timedelta(days=i) for i in range(0, 5, 2)]
         fake_moving = [
             {"name": "BodyA", "_provider_chain": ["jpl"]},
             {"name": "BodyB", "_provider_chain": ["jpl"]},
@@ -646,7 +646,7 @@ class TestGenerateFeed6Month(unittest.TestCase):
         call_counter = {"count": 0}
 
         def fake_resolve(body, passed_dt_list, stats):
-            self.assertEqual(len(dt_list), len(passed_dt_list))
+            self.assertEqual(dt_list, passed_dt_list)
             call_counter["count"] += 1
             keys = [d.strftime("%Y-%m-%d") for d in passed_dt_list]
             return {k: {"ecl_lon_deg": 1.0, "ecl_lat_deg": 0.0, "source": "jpl"} for k in keys}, []
@@ -658,7 +658,7 @@ class TestGenerateFeed6Month(unittest.TestCase):
             data, _ = six.generate_six_month_feed(datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc))
 
         self.assertEqual(2, call_counter["count"])
-        self.assertEqual(5, len(data["transits"]))
+        self.assertEqual(3, len(data["transits"]))
 
 
 if __name__ == "__main__":
