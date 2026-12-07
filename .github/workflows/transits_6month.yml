@@ -75,7 +75,7 @@ jobs:
           python - <<'PY'
           import json
           from pathlib import Path
-          from datetime import datetime
+          from datetime import datetime, timedelta
           def _stamp(f):
               # feed_overlay_6month_Oct-07-2026_11-45AM_Pacific.json
               raw = f.stem[len("feed_overlay_6month_"):].removesuffix("_Pacific")
@@ -89,8 +89,12 @@ jobs:
           if "transits" not in payload:
               raise SystemExit("6-month feed missing transits")
           days = payload["transits"]
-          if len(days) != 182:
-              raise SystemExit(f"Expected 182 days, got {len(days)}")
+          from scripts.generate_feed_6month import SAMPLE_DAYS, SAMPLE_STEP_DAYS
+          start, end = (datetime.fromisoformat(t.replace("Z", "+00:00")) for t in payload["meta"]["range_utc"])
+          expected = [(start + timedelta(days=i)).date().isoformat()
+                      for i in range(0, SAMPLE_DAYS, SAMPLE_STEP_DAYS)]
+          if end - start != timedelta(days=SAMPLE_DAYS - 1) or list(days) != expected:
+              raise SystemExit(f"Expected {len(expected)} every-other-day samples in the unchanged six-month horizon, got {len(days)}")
           sample_day = next(iter(days.values()))
           for required in ("Sun", "Moon", "True_Node", "Mean_Node", "South_Node",
                            "Aetheric_SunMoon_Midpoint", "Regulus"):

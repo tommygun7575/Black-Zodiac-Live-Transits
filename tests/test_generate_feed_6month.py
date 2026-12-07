@@ -10,12 +10,14 @@ from scripts import generate_feed_6month as six
 
 
 class TestGenerateFeed6Month(unittest.TestCase):
-    def test_daily_samples_exactly_182(self):
+    def test_every_other_day_samples_cover_182_day_horizon(self):
         start = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
-        samples = six._daily_samples(start, six.SAMPLE_DAYS)
-        self.assertEqual(182, len(samples))
+        samples = six._forecast_samples(start, six.SAMPLE_DAYS)
+        self.assertEqual(91, len(samples))
         self.assertEqual(start.date(), samples[0].date())
-        self.assertEqual((start + datetime.timedelta(days=181)).date(), samples[-1].date())
+        self.assertEqual((start + datetime.timedelta(days=180)).date(), samples[-1].date())
+        self.assertTrue(all(b - a == datetime.timedelta(days=2) for a, b in zip(samples, samples[1:])))
+        self.assertEqual([samples], six._group_contiguous_dates(samples, 2))
 
     def test_catalog_driven_moving_population_matches_expected(self):
         moving, fixed, aether = six.load_catalog_targets(six.CATALOG_PATH)
@@ -600,9 +602,9 @@ class TestGenerateFeed6Month(unittest.TestCase):
              patch.object(six, "resolve_moving_body", side_effect=fake_resolve):
             data, _ = six.generate_six_month_feed(datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc))
 
-        self.assertEqual(182 * 2, data["total_points"])
-        self.assertEqual(182, data["resolved_points"])
-        self.assertTrue(math.isclose(data["coverage"], 182 / (182 * 2)))
+        self.assertEqual(91 * 2, data["total_points"])
+        self.assertEqual(91, data["resolved_points"])
+        self.assertTrue(math.isclose(data["coverage"], 91 / (91 * 2)))
         one_day = next(iter(data["transits"].values()))
         self.assertIn("Regulus", one_day)
         self.assertIn("Aetheric_SunMoon_Midpoint", one_day)

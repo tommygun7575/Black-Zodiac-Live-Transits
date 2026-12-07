@@ -56,6 +56,7 @@ EPHE_PATH = ROOT / "ephe"
 swe.set_ephe_path(str(EPHE_PATH))
 
 SAMPLE_DAYS = 182
+SAMPLE_STEP_DAYS = 2
 
 HORIZONS_LOCATION = "500@399"
 
@@ -148,17 +149,17 @@ def _date_key(dt: datetime.datetime) -> str:
     return dt.strftime("%Y-%m-%d")
 
 
-def _daily_samples(
+def _forecast_samples(
     start_dt: datetime.datetime,
     days: int = SAMPLE_DAYS,
 ) -> List[datetime.datetime]:
-    """Generate exactly `days` daily UTC samples."""
+    """Sample every other day within the unchanged `days`-day UTC horizon."""
 
     start = start_dt.astimezone(datetime.timezone.utc)
 
     return [
         start + datetime.timedelta(days=offset)
-        for offset in range(days)
+        for offset in range(0, days, SAMPLE_STEP_DAYS)
     ]
 
 
@@ -766,7 +767,7 @@ def fetch_horizons_range(
             REQUEST_TIMEOUT_HORIZONS
         )
 
-        # One range request returns the complete contiguous daily interval.
+        # One range request returns the contiguous sampled interval.
         return Horizons(
             id=body_id,
             location=HORIZONS_LOCATION,
@@ -777,7 +778,7 @@ def fetch_horizons_range(
                 "stop": stop_dt.strftime(
                     "%Y-%m-%d %H:%M"
                 ),
-                "step": "1d",
+                "step": f"{(ordered[1] - ordered[0]).days if len(ordered) > 1 else 1}d",
             },
         ).ephemerides(cache=False)  # Do not replay cached HTTP-200 server errors.
 
@@ -987,6 +988,7 @@ def _group_contiguous_dates(
     sorted_dts: Sequence[
         datetime.datetime
     ],
+    step_days: int = 1,
 ) -> List[
     List[
         datetime.datetime
@@ -1022,7 +1024,7 @@ def _group_contiguous_dates(
                 dt.date()
                 - prev_date
             ).days
-            == 1
+            == step_days
         ):
 
             current.append(
@@ -1090,7 +1092,7 @@ def fetch_miriade_range(
         # astrometric J2000 (~0.37 deg low in 2026).
         **MIRIADE_APPARENT_OF_DATE_PARAMS,
         "-nbd": str(nbd),
-        "-step": "1d",
+        "-step": f"{(ordered[1] - ordered[0]).days if len(ordered) > 1 else 1}d",
         "-mime": "json",
     }
 
@@ -1922,7 +1924,8 @@ def resolve_moving_body(
 
             groups = (
                 _group_contiguous_dates(
-                    missing_dts
+                    missing_dts,
+                    (dt_list[1] - dt_list[0]).days if len(dt_list) > 1 else 1,
                 )
             )
 
@@ -2001,7 +2004,8 @@ def resolve_moving_body(
 
             groups = (
                 _group_contiguous_dates(
-                    missing_dts
+                    missing_dts,
+                    (dt_list[1] - dt_list[0]).days if len(dt_list) > 1 else 1,
                 )
             )
 
@@ -2219,7 +2223,7 @@ def generate_six_month_feed(
     )
 
     dt_list = (
-        _daily_samples(
+        _forecast_samples(
             utc_now,
             SAMPLE_DAYS,
         )
@@ -2422,9 +2426,7 @@ def generate_six_month_feed(
         dt_list[0]
     )
 
-    end_range = (
-        dt_list[-1]
-    )
+    end_range = start_range + datetime.timedelta(days=SAMPLE_DAYS - 1)
 
     data: Dict[
         str,

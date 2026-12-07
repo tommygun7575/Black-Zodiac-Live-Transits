@@ -180,7 +180,9 @@ def _root_between(f: List[float], i: int, slow: bool) -> Tuple[float, str]:
 def _at(times: List[datetime], x: float) -> datetime:
     i = int(math.floor(x))
     i = max(0, min(len(times) - 1, i))
-    return times[i] + timedelta(days=x - i)
+    if i == len(times) - 1:
+        return times[i]
+    return times[i] + (times[i + 1] - times[i]) * (x - i)
 
 
 def _interp(vals: List[float], x: float, circular: bool = False) -> float:

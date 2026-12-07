@@ -118,8 +118,12 @@ def main(path: str) -> int:
         checked += 1
     elif "transits" in payload:
         start = parse_ts(payload["meta"]["range_utc"][0])
+        keys = list(payload["transits"])
+        step = (datetime.fromisoformat(keys[1]) - datetime.fromisoformat(keys[0])).days if len(keys) > 1 else 1
+        if step not in (1, 2):
+            errors.append(f"Unsupported six-month sample spacing: {step}")
         for i, (day, bodies) in enumerate(payload["transits"].items()):
-            when = start + timedelta(days=i)
+            when = start + timedelta(days=i * step)
             if when.strftime("%Y-%m-%d") != day:
                 errors.append(f"6M day key {day} != sample {when.isoformat()}")
                 continue
