@@ -7,10 +7,9 @@ This module reads it and writes a SEPARATE derived file:
     docs/derived/sixmonth_derived_<stamp>.json
 
 Rules (2026-10-08 transit-workflow rules, ZodiacOracle.SixMonthTransit.v3):
-  * sample instants = meta.range_utc[0] + i days (actual time of day is
+  * sample instants = meta.range_utc[0] + i × spacing days (actual time of day is
     preserved; date keys are NOT treated as midnight)
-  * speed: central difference wrap180(L[i+1] - L[i-1]) / 2 days; one-sided
-    wrap180(L[1]-L[0]) / 1 day and wrap180(L[n-1]-L[n-2]) / 1 day at edges
+  * speed: central differences divide by 2 × spacing; one-sided edge differences divide by spacing
   * true stations: physical moving bodies only (no fixed stars, Aether points,
     Sun, Moon or nodes); sign change of derived speed, + -> - = station
     retrograde, - -> + = station direct; refined by least-squares quadratic
@@ -85,10 +84,21 @@ def station_eligible(name: str, category: str) -> bool:
     return name not in STATION_EXCLUDED_BODIES and category not in STATION_EXCLUDED_CATEGORIES
 
 
+def sample_step_days(payload: Dict[str, Any]) -> int:
+    keys = list(payload["transits"])
+    if len(keys) < 2:
+        return 1
+    step = (datetime.fromisoformat(keys[1]) - datetime.fromisoformat(keys[0])).days
+    if step not in (1, 2) or payload["meta"].get("sample_interval_days", step) != step:
+        raise ValueError("Unsupported six-month sample spacing")
+    return step
+
+
 def sample_times(payload: Dict[str, Any]) -> Tuple[List[str], List[datetime], List[str]]:
     keys = list(payload["transits"].keys())
     t0 = _parse_iso(payload["meta"]["range_utc"][0])
-    times = [t0 + timedelta(days=i) for i in range(len(keys))]
+    step = sample_step_days(payload)
+    times = [t0 + timedelta(days=i * step) for i in range(len(keys))]
     mismatches = [k for k, t in zip(keys, times) if t.strftime("%Y-%m-%d") != k]
     return keys, times, mismatches
 
@@ -137,6 +147,7 @@ def detect_stations(name: str, L: List[Optional[float]], speed: List[Optional[fl
                     times: List[datetime]) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     n = len(L)
+    step_days = (times[1] - times[0]).total_seconds() / 86400 if n > 1 else 1.0
     for i in range(n - 1):
         a, b = speed[i], speed[i + 1]
         if a is None or b is None or a == b:
@@ -144,7 +155,8 @@ def detect_stations(name: str, L: List[Optional[float]], speed: List[Optional[fl
         if not ((a > 0 >= b) or (a < 0 <= b)):
             continue
         stype = "station_retrograde" if a > 0 else "station_direct"
-        h = HALF_WINDOW_DAYS.get(name, DEFAULT_HALF_WINDOW_DAYS)
+        window_days = HALF_WINDOW_DAYS.get(name, DEFAULT_HALF_WINDOW_DAYS)
+        h = int(window_days / step_days)
         # turning sample = extreme of unwrapped longitude among i, i+1
         lo, hi = max(0, i - h), min(n - 1, i + 1 + h)
         idx = [j for j in range(lo, hi + 1) if L[j] is not None]
@@ -162,16 +174,16 @@ def detect_stations(name: str, L: List[Optional[float]], speed: List[Optional[fl
             if not (-1.0 <= xv <= 2.0):
                 raise ValueError("vertex outside bracket")
             lon = norm360(c0 + c1 * xv + c2 * xv * xv)
-            rec.update({"fit_rms_deg": resid, "fit_half_window_days": h, "fit_samples": len(xs),
+            rec.update({"fit_rms_deg": resid, "fit_half_window_days": h * step_days, "fit_samples": len(xs),
                         "fit_window_truncated": (i - h < 0) or (i + 1 + h > n - 1)})
         except Exception as exc:  # fall back to linear interpolation of speed
             xv = a / (a - b)
             lon = norm360(L[i] + wrap180(L[i + 1] - L[i]) * xv) if L[i] is not None and L[i + 1] is not None else None
             method = f"linear_speed_interpolation ({exc})"
-        t = times[i] + timedelta(days=xv)
+        t = times[i] + (times[i + 1] - times[i]) * xv
         rec.update({
             "timestamp_utc": iso_z(t),
-            "timestamp_precision": "about +/- 0.5 day for slow bodies (flat motion near station); daily sampling",
+            "timestamp_precision": f"about +/- {step_days / 2:g} day for slow bodies (flat motion near station); {step_days:g}-day sampling",
             "longitude": lon,
             "bracket_samples_utc": [iso_z(times[i]), iso_z(times[i + 1])],
             "bracket_speeds_deg_per_day": [a, b],
@@ -229,6 +241,7 @@ def swiss_station_crosscheck(stations: List[Dict[str, Any]]) -> List[Dict[str, A
 def build_derived(payload: Dict[str, Any], source_file: str) -> Dict[str, Any]:
     cats = load_categories()
     keys, times, mismatches = sample_times(payload)
+    step_days = sample_step_days(payload)
     first_day = payload["transits"][keys[0]]
     names = list(first_day.keys())
     bodies: Dict[str, Any] = {}
@@ -237,13 +250,13 @@ def build_derived(payload: Dict[str, Any], source_file: str) -> Dict[str, Any]:
     for name in names:
         cat = body_category(name, first_day.get(name) or {}, cats)
         L = series_for(payload, keys, name)
-        sp, meth = finite_difference_speed(L)
+        sp, meth = finite_difference_speed(L, step_days)
         eligible = station_eligible(name, cat)
         if cat == "fixed_stars":
             motion = ["fixed" if s is not None else "unresolved" for s in sp]
         else:
             motion = [("unresolved" if s is None else ("retrograde" if s < 0 else "direct")) for s in sp]
-        max_jump = max((abs(wrap180(L[i + 1] - L[i])) for i in range(len(L) - 1)
+        max_jump = max((abs(wrap180(L[i + 1] - L[i])) / step_days for i in range(len(L) - 1)
                         if L[i] is not None and L[i + 1] is not None), default=None)
         bodies[name] = {
             "category": cat,
@@ -265,14 +278,14 @@ def build_derived(payload: Dict[str, Any], source_file: str) -> Dict[str, Any]:
         "source_feed": source_file,
         "source_engine_version": payload.get("engine_version"),
         "source_range_utc": payload["meta"]["range_utc"],
-        "sample_time_rule": "sample[i] = meta.range_utc[0] + i days; actual time of day preserved; date keys are labels, not midnight",
+        "sample_time_rule": f"sample[i] = meta.range_utc[0] + i * {step_days} days; actual time of day preserved; date keys are labels, not midnight",
         "sample_timestamps_utc": [iso_z(t) for t in times],
         "sample_date_keys": keys,
         "date_key_mismatches": mismatches,
         "speed_provenance": {
             "speed_source": SPEED_SOURCE,
-            "formula_interior": "wrap180(L[i+1] - L[i-1]) / 2 days",
-            "formula_edges": "wrap180(L[1]-L[0]) / 1 day (first), wrap180(L[n-1]-L[n-2]) / 1 day (last)",
+            "formula_interior": f"wrap180(L[i+1] - L[i-1]) / {2 * step_days} days",
+            "formula_edges": f"wrap180(L[1]-L[0]) / {step_days} day(s) (first), wrap180(L[n-1]-L[n-2]) / {step_days} day(s) (last)",
             "units": "deg/day, apparent geocentric ecliptic of date (from raw ecl_lon_deg)",
             "authority": "derived; never overrides a newer valid daily longitude_speed",
         },
@@ -306,7 +319,9 @@ def build_derived(payload: Dict[str, Any], source_file: str) -> Dict[str, Any]:
 
 
 def derived_paths(raw_path: Path) -> Dict[str, Path]:
-    stem = raw_path.stem[len("feed_overlay_6month_"):] if raw_path.stem.startswith("feed_overlay_6month_") else raw_path.stem
+    stem = raw_path.stem
+    for prefix in ("feed_overlay_6month_", "feed_overlay_9month_"):
+        stem = stem.removeprefix(prefix)
     return {
         "derived": DERIVED_DIR / f"sixmonth_derived_{stem}.json",
         "natal_reference": DERIVED_DIR / f"sixmonth_transit_to_natal_reference_{stem}.json",
@@ -320,9 +335,10 @@ def write_json(path: Path, obj: Any) -> None:
 
 def latest_raw() -> Path:
     def stamp(f: Path):
-        raw = f.stem[len("feed_overlay_6month_"):].removesuffix("_Pacific")
+        raw = f.stem.split("month_", 1)[1].removesuffix("_Pacific")
         return datetime.strptime(raw, "%b-%d-%Y_%I-%M%p")
-    return max((ROOT / "docs").glob("feed_overlay_6month_*.json"), key=stamp)
+    docs = ROOT / "docs"
+    return max((*docs.glob("feed_overlay_6month_*.json"), *docs.glob("feed_overlay_9month_*.json")), key=stamp)
 
 
 def latest_daily_feed() -> Optional[Path]:

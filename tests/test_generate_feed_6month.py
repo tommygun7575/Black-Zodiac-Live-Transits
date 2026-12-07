@@ -10,12 +10,14 @@ from scripts import generate_feed_6month as six
 
 
 class TestGenerateFeed6Month(unittest.TestCase):
-    def test_daily_samples_exactly_182(self):
+    def test_every_other_day_samples_cover_nine_calendar_months(self):
         start = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
-        samples = six._daily_samples(start, six.SAMPLE_DAYS)
-        self.assertEqual(182, len(samples))
+        samples = six._forecast_samples(start)
+        self.assertEqual(137, len(samples))
         self.assertEqual(start.date(), samples[0].date())
-        self.assertEqual((start + datetime.timedelta(days=181)).date(), samples[-1].date())
+        self.assertEqual(datetime.date(2026, 9, 30), samples[-1].date())
+        self.assertTrue(all(b - a == datetime.timedelta(days=2) for a, b in zip(samples, samples[1:])))
+        self.assertEqual([samples], six._group_contiguous_dates(samples, 2))
 
     def test_catalog_driven_moving_population_matches_expected(self):
         moving, fixed, aether = six.load_catalog_targets(six.CATALOG_PATH)
@@ -38,6 +40,19 @@ class TestGenerateFeed6Month(unittest.TestCase):
         self.assertIn("Aetheric_SunMoon_Midpoint", set(aether))
         # South_Node is calculated (like aether), not a moving provider body.
         self.assertNotIn("South_Node", moving_names)
+
+    def test_swiss_optional_fields_do_not_change_existing_longitudes(self):
+        dt = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
+        jd = six.swe.julday(dt.year, dt.month, dt.day, 0)
+        base, _ = six.swe.calc_ut(jd, six.swe.MOON)
+        moon = six.fetch_swiss_point({"name": "Moon", "category": "core_bodies"}, dt, {})
+        self.assertAlmostEqual(base[0], moon["ecl_lon_deg"], places=10)
+        self.assertAlmostEqual(base[1], moon["ecl_lat_deg"], places=10)
+        self.assertGreater(moon["distance_au"], 0)
+        self.assertIn("longitude_speed", moon)
+        self.assertIn("latitude_speed", moon)
+        node = six.fetch_swiss_point({"name": "True_Node", "category": "lunar_nodes"}, dt, {})
+        self.assertNotIn("distance_au", node)
 
     def test_small_body_ids_preserve_semicolons(self):
         chiron = {"name": "Chiron", "category": "centaurs", "horizons_id": "2060"}
@@ -600,9 +615,11 @@ class TestGenerateFeed6Month(unittest.TestCase):
              patch.object(six, "resolve_moving_body", side_effect=fake_resolve):
             data, _ = six.generate_six_month_feed(datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc))
 
-        self.assertEqual(182 * 2, data["total_points"])
-        self.assertEqual(182, data["resolved_points"])
-        self.assertTrue(math.isclose(data["coverage"], 182 / (182 * 2)))
+        self.assertEqual(137 * 2, data["total_points"])
+        self.assertEqual(137, data["resolved_points"])
+        self.assertTrue(math.isclose(data["coverage"], 0.5))
+        self.assertEqual("2026-09-30", data["meta"]["forecast_end_date"])
+        self.assertEqual(137, data["meta"]["snapshot_count"])
         one_day = next(iter(data["transits"].values()))
         self.assertIn("Regulus", one_day)
         self.assertIn("Aetheric_SunMoon_Midpoint", one_day)
@@ -635,7 +652,7 @@ class TestGenerateFeed6Month(unittest.TestCase):
             self.assertEqual('{"ok":true}', out.read_text(encoding="utf-8"))
 
     def test_range_request_not_per_date(self):
-        dt_list = [datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc) + datetime.timedelta(days=i) for i in range(5)]
+        dt_list = [datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc) + datetime.timedelta(days=i) for i in range(0, 5, 2)]
         fake_moving = [
             {"name": "BodyA", "_provider_chain": ["jpl"]},
             {"name": "BodyB", "_provider_chain": ["jpl"]},
@@ -644,19 +661,19 @@ class TestGenerateFeed6Month(unittest.TestCase):
         call_counter = {"count": 0}
 
         def fake_resolve(body, passed_dt_list, stats):
-            self.assertEqual(len(dt_list), len(passed_dt_list))
+            self.assertEqual(dt_list, passed_dt_list)
             call_counter["count"] += 1
             keys = [d.strftime("%Y-%m-%d") for d in passed_dt_list]
             return {k: {"ecl_lon_deg": 1.0, "ecl_lat_deg": 0.0, "source": "jpl"} for k in keys}, []
 
-        with patch.object(six, "SAMPLE_DAYS", 5), \
+        with patch.object(six, "_forecast_samples", return_value=dt_list), \
              patch.object(six, "load_catalog_targets", return_value=(fake_moving, [], [])), \
              patch.object(six, "load_fixed_stars_for_catalog", return_value={}), \
              patch.object(six, "resolve_moving_body", side_effect=fake_resolve):
             data, _ = six.generate_six_month_feed(datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc))
 
         self.assertEqual(2, call_counter["count"])
-        self.assertEqual(5, len(data["transits"]))
+        self.assertEqual(3, len(data["transits"]))
 
 
 if __name__ == "__main__":

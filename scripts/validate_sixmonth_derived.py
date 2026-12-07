@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.sixmonth_derived import derived_paths, latest_raw, _parse_iso  # noqa: E402
+from scripts.sixmonth_derived import derived_paths, latest_raw, _parse_iso, sample_step_days, wrap180  # noqa: E402
 
 TOL = {"Moon": 0.6, "Mercury": 0.05}
 DEFAULT_TOL = 0.02
@@ -54,7 +54,8 @@ def main() -> int:
     nulls = [b for b, v in der["bodies"].items() if any(x is None for x in v["speed_deg_per_day"])]
     check("speed_series_complete_central_with_one_sided_edges", not bad_len and not bad_edge and not nulls,
           {"bodies": len(der["bodies"]), "samples": n, "bad_length": bad_len, "bad_edges": bad_edge, "null_speeds": nulls})
-    # Swiss λ̇ cross-check at sample instants
+    # For sparse samples compare the same secant on independent Swiss positions, not instantaneous speed.
+    step = sample_step_days(raw)
     sw_rows = {}
     ok_sw = True
     try:
@@ -70,7 +71,12 @@ def main() -> int:
                     continue  # one-sided edges are O(h) — reported separately
                 t = _parse_iso(ts)
                 jd = swe.julday(t.year, t.month, t.day, t.hour + t.minute / 60 + t.second / 3600)
-                v = swe.calc_ut(jd, sid, swe.FLG_SWIEPH | swe.FLG_SPEED)[0][3]
+                if step == 1:
+                    v = swe.calc_ut(jd, sid, swe.FLG_SWIEPH | swe.FLG_SPEED)[0][3]
+                else:
+                    before = swe.calc_ut(jd - step, sid, swe.FLG_SWIEPH)[0][0]
+                    after = swe.calc_ut(jd + step, sid, swe.FLG_SWIEPH)[0][0]
+                    v = wrap180(after - before) / (2 * step)
                 worst = max(worst, abs(v - sp[i]))
                 if abs(v) > 0.01 and (v < 0) != (sp[i] < 0):
                     sign_mismatch += 1

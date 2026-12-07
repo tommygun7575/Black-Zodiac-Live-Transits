@@ -9,7 +9,7 @@ from scripts.sixmonth_derived import (
     station_eligible,
     wrap180,
 )
-from scripts.transit_to_natal import _series_for_signature, load_rules
+from scripts.transit_to_natal import _at, _series_for_signature, load_rules
 
 T0 = datetime(2026, 10, 7, 18, 57, 5, tzinfo=timezone.utc)
 
@@ -32,6 +32,16 @@ class TestSixMonthDerived(unittest.TestCase):
         keys, times, mism = sample_times(payload)
         self.assertEqual([], mism)
         self.assertEqual((18, 57, 5), (times[1].hour, times[1].minute, times[1].second))
+
+    def test_two_day_samples_preserve_timing_and_speed_units(self):
+        payload = {"meta": {"range_utc": [T0.isoformat(), (T0 + timedelta(days=5)).isoformat()]},
+                   "transits": {"2026-10-07": {}, "2026-10-09": {}, "2026-10-11": {}}}
+        _, times, mism = sample_times(payload)
+        self.assertEqual([], mism)
+        self.assertEqual(T0 + timedelta(days=4), times[-1])
+        self.assertEqual(T0 + timedelta(days=3), _at(times, 1.5))
+        speed, _ = finite_difference_speed([359.0, 1.0, 3.0], step_days=2)
+        self.assertEqual([1.0, 1.0, 1.0], speed)
 
     def test_station_detection_quadratic(self):
         tv = 20.3  # true station (days from T0)

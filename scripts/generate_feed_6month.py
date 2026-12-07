@@ -18,6 +18,7 @@ import pytz
 import requests
 from astroquery.jplhorizons import Horizons
 from dateutil import parser as date_parser
+from dateutil.relativedelta import relativedelta
 
 from scripts.utils.coords import ra_dec_to_ecl
 from scripts.utils.frames import (
@@ -55,7 +56,8 @@ FIXED_STARS_FALLBACK = ROOT / "data" / "fixed_stars.json"
 EPHE_PATH = ROOT / "ephe"
 swe.set_ephe_path(str(EPHE_PATH))
 
-SAMPLE_DAYS = 182
+HORIZON_MONTHS = 9
+SAMPLE_STEP_DAYS = 2
 
 HORIZONS_LOCATION = "500@399"
 
@@ -148,17 +150,19 @@ def _date_key(dt: datetime.datetime) -> str:
     return dt.strftime("%Y-%m-%d")
 
 
-def _daily_samples(
+def _forecast_samples(
     start_dt: datetime.datetime,
-    days: int = SAMPLE_DAYS,
+    days: Optional[int] = None,
 ) -> List[datetime.datetime]:
-    """Generate exactly `days` daily UTC samples."""
+    """Sample every other day within the unchanged `days`-day UTC horizon."""
 
     start = start_dt.astimezone(datetime.timezone.utc)
+    if days is None:
+        days = ((start + relativedelta(months=HORIZON_MONTHS)).date() - start.date()).days
 
     return [
         start + datetime.timedelta(days=offset)
-        for offset in range(days)
+        for offset in range(0, days, SAMPLE_STEP_DAYS)
     ]
 
 
@@ -766,7 +770,7 @@ def fetch_horizons_range(
             REQUEST_TIMEOUT_HORIZONS
         )
 
-        # One range request returns the complete contiguous daily interval.
+        # One range request returns the contiguous sampled interval.
         return Horizons(
             id=body_id,
             location=HORIZONS_LOCATION,
@@ -777,7 +781,7 @@ def fetch_horizons_range(
                 "stop": stop_dt.strftime(
                     "%Y-%m-%d %H:%M"
                 ),
-                "step": "1d",
+                "step": f"{(ordered[1] - ordered[0]).days if len(ordered) > 1 else 1}d",
             },
         ).ephemerides(cache=False)  # Do not replay cached HTTP-200 server errors.
 
@@ -949,6 +953,10 @@ def fetch_horizons_range(
             "ecl_lat_deg": lat,
             "source": "jpl",
         }
+        # JPL observer range (delta) is geocentric AU; r would be heliocentric.
+        if "delta" in colnames and _is_valid_number(row["delta"]) and float(row["delta"]) > 0:
+            results[key]["distance_au"] = float(row["delta"])
+            results[key]["distance_source"] = "jpl_observer_delta"
 
     print(
         f"[6M] {body_name}: "
@@ -987,6 +995,7 @@ def _group_contiguous_dates(
     sorted_dts: Sequence[
         datetime.datetime
     ],
+    step_days: int = 1,
 ) -> List[
     List[
         datetime.datetime
@@ -1022,7 +1031,7 @@ def _group_contiguous_dates(
                 dt.date()
                 - prev_date
             ).days
-            == 1
+            == step_days
         ):
 
             current.append(
@@ -1090,7 +1099,7 @@ def fetch_miriade_range(
         # astrometric J2000 (~0.37 deg low in 2026).
         **MIRIADE_APPARENT_OF_DATE_PARAMS,
         "-nbd": str(nbd),
-        "-step": "1d",
+        "-step": f"{(ordered[1] - ordered[0]).days if len(ordered) > 1 else 1}d",
         "-mime": "json",
     }
 
@@ -1285,6 +1294,10 @@ def fetch_miriade_range(
             "source":
                 "miriade",
         }
+        delta = row.get("delta")
+        if _is_valid_number(delta) and float(delta) > 0:
+            results[key]["distance_au"] = float(delta)
+            results[key]["distance_source"] = "miriade_observer_delta"
 
         stats[
             "miriade_points_resolved"
@@ -1362,6 +1375,7 @@ def fetch_swiss_point(
         result = swe.calc_ut(
             jd,
             int(code),
+            swe.FLG_SWIEPH | swe.FLG_SPEED,
         )
 
     except Exception:
@@ -1401,7 +1415,7 @@ def fetch_swiss_point(
     ):
         return None
 
-    return {
+    point = {
         "ecl_lon_deg":
             _normalize_lon(
                 float(lon)
@@ -1413,6 +1427,21 @@ def fetch_swiss_point(
         "source":
             "swiss",
     }
+    # Node distances are mathematical outputs, not physical ranges.
+    if body.get("category") not in ("lunar_nodes", "lunar_apsides") and str(body.get("name", "")).lower() not in ("true_node", "mean_node", "north_node", "lilith"):
+        if len(values) > 2 and _is_valid_number(values[2]) and float(values[2]) > 0:
+            point["distance_au"] = float(values[2])
+            point["distance_source"] = "swiss_geocentric_range"
+    flags = result[1] if isinstance(result, tuple) and len(result) == 2 else 0
+    if isinstance(flags, int) and flags & swe.FLG_SPEED and len(values) >= 5:
+        for field, value in (("longitude_speed", values[3]), ("latitude_speed", values[4])):
+            if _is_valid_number(value):
+                point[field] = float(value)
+                point[field + "_source"] = "swiss_direct_ecliptic_rate"
+        if "longitude_speed" in point and point["longitude_speed"] != 0.0:
+            point["retrograde"] = point["longitude_speed"] < 0.0
+    return point
+
 
 
 # ---------------------------------------------------------------------------
@@ -1746,7 +1775,7 @@ def resolve_moving_body(
         Dict[str, Any]
     ],
 ]:
-    """Resolve one body across the complete 182-day range.
+    """Resolve one body across the complete supplied forecast grid.
 
     Mandatory provider priority:
 
@@ -1922,7 +1951,8 @@ def resolve_moving_body(
 
             groups = (
                 _group_contiguous_dates(
-                    missing_dts
+                    missing_dts,
+                    (dt_list[1] - dt_list[0]).days if len(dt_list) > 1 else 1,
                 )
             )
 
@@ -2001,7 +2031,8 @@ def resolve_moving_body(
 
             groups = (
                 _group_contiguous_dates(
-                    missing_dts
+                    missing_dts,
+                    (dt_list[1] - dt_list[0]).days if len(dt_list) > 1 else 1,
                 )
             )
 
@@ -2218,12 +2249,7 @@ def generate_six_month_feed(
         )
     )
 
-    dt_list = (
-        _daily_samples(
-            utc_now,
-            SAMPLE_DAYS,
-        )
-    )
+    dt_list = _forecast_samples(utc_now)
 
     date_keys = [
         _date_key(dt)
@@ -2422,9 +2448,7 @@ def generate_six_month_feed(
         dt_list[0]
     )
 
-    end_range = (
-        dt_list[-1]
-    )
+    end_range = start_range + relativedelta(months=HORIZON_MONTHS) - datetime.timedelta(days=1)
 
     data: Dict[
         str,
@@ -2459,7 +2483,18 @@ def generate_six_month_feed(
                 ).isoformat(),
 
             "type":
-                "6-month overlay",
+                "9-month overlay",
+
+            "forecast_start_date": start_range.date().isoformat(),
+            "forecast_end_date": end_range.date().isoformat(),
+            "sample_interval_days": SAMPLE_STEP_DAYS,
+            "snapshot_count": len(dt_list),
+            "nominal_sample_timestamps_utc": {day: dt.isoformat() for day, dt in zip(date_keys, dt_list)},
+            "coordinate_epoch": "of each sample date",
+            "field_units": {"ecl_lon_deg": "deg", "ecl_lat_deg": "deg", "right_ascension": "deg", "declination": "deg",
+                            "distance_au": "AU", "longitude_speed": "deg/day", "latitude_speed": "deg/day"},
+            "time_basis": "Nominal grid preserves UTC time of day. JPL range queries use minute precision; do not infer sub-minute source precision.",
+            "motion_basis": "Swiss direct ecliptic rates only where returned; separate derived report handles sampled stations. Unavailable fields are omitted.",
 
             "range_utc": [
                 start_range.isoformat(),
@@ -2482,6 +2517,7 @@ def generate_six_month_feed(
             ],
         },
 
+        "coordinate_frame": "GEOCENTRIC_APPARENT_ECLIPTIC_TRUE_EQUINOX_OF_DATE",
         "transits":
             transits,
 
@@ -2587,7 +2623,7 @@ def main() -> None:
     )
 
     filename = (
-        "feed_overlay_6month_"
+        "feed_overlay_9month_"
         f"{pacific.strftime('%b-%d-%Y_%I-%M%p')}"
         "_Pacific.json"
     )
