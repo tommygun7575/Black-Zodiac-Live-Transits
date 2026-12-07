@@ -953,6 +953,10 @@ def fetch_horizons_range(
             "ecl_lat_deg": lat,
             "source": "jpl",
         }
+        # JPL observer range (delta) is geocentric AU; r would be heliocentric.
+        if "delta" in colnames and _is_valid_number(row["delta"]) and float(row["delta"]) > 0:
+            results[key]["distance_au"] = float(row["delta"])
+            results[key]["distance_source"] = "jpl_observer_delta"
 
     print(
         f"[6M] {body_name}: "
@@ -1290,6 +1294,10 @@ def fetch_miriade_range(
             "source":
                 "miriade",
         }
+        delta = row.get("delta")
+        if _is_valid_number(delta) and float(delta) > 0:
+            results[key]["distance_au"] = float(delta)
+            results[key]["distance_source"] = "miriade_observer_delta"
 
         stats[
             "miriade_points_resolved"
@@ -1367,6 +1375,7 @@ def fetch_swiss_point(
         result = swe.calc_ut(
             jd,
             int(code),
+            swe.FLG_SWIEPH | swe.FLG_SPEED,
         )
 
     except Exception:
@@ -1406,7 +1415,7 @@ def fetch_swiss_point(
     ):
         return None
 
-    return {
+    point = {
         "ecl_lon_deg":
             _normalize_lon(
                 float(lon)
@@ -1418,6 +1427,21 @@ def fetch_swiss_point(
         "source":
             "swiss",
     }
+    # Node distances are mathematical outputs, not physical ranges.
+    if body.get("category") not in ("lunar_nodes", "lunar_apsides") and str(body.get("name", "")).lower() not in ("true_node", "mean_node", "north_node", "lilith"):
+        if len(values) > 2 and _is_valid_number(values[2]) and float(values[2]) > 0:
+            point["distance_au"] = float(values[2])
+            point["distance_source"] = "swiss_geocentric_range"
+    flags = result[1] if isinstance(result, tuple) and len(result) == 2 else 0
+    if isinstance(flags, int) and flags & swe.FLG_SPEED and len(values) >= 5:
+        for field, value in (("longitude_speed", values[3]), ("latitude_speed", values[4])):
+            if _is_valid_number(value):
+                point[field] = float(value)
+                point[field + "_source"] = "swiss_direct_ecliptic_rate"
+        if "longitude_speed" in point and point["longitude_speed"] != 0.0:
+            point["retrograde"] = point["longitude_speed"] < 0.0
+    return point
+
 
 
 # ---------------------------------------------------------------------------
@@ -1751,7 +1775,7 @@ def resolve_moving_body(
         Dict[str, Any]
     ],
 ]:
-    """Resolve one body across the complete 182-day range.
+    """Resolve one body across the complete supplied forecast grid.
 
     Mandatory provider priority:
 
@@ -2465,6 +2489,12 @@ def generate_six_month_feed(
             "forecast_end_date": end_range.date().isoformat(),
             "sample_interval_days": SAMPLE_STEP_DAYS,
             "snapshot_count": len(dt_list),
+            "nominal_sample_timestamps_utc": {day: dt.isoformat() for day, dt in zip(date_keys, dt_list)},
+            "coordinate_epoch": "of each sample date",
+            "field_units": {"ecl_lon_deg": "deg", "ecl_lat_deg": "deg", "right_ascension": "deg", "declination": "deg",
+                            "distance_au": "AU", "longitude_speed": "deg/day", "latitude_speed": "deg/day"},
+            "time_basis": "Nominal grid preserves UTC time of day. JPL range queries use minute precision; do not infer sub-minute source precision.",
+            "motion_basis": "Swiss direct ecliptic rates only where returned; separate derived report handles sampled stations. Unavailable fields are omitted.",
 
             "range_utc": [
                 start_range.isoformat(),
@@ -2487,6 +2517,7 @@ def generate_six_month_feed(
             ],
         },
 
+        "coordinate_frame": "GEOCENTRIC_APPARENT_ECLIPTIC_TRUE_EQUINOX_OF_DATE",
         "transits":
             transits,
 

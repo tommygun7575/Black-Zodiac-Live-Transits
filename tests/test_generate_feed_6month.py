@@ -41,6 +41,19 @@ class TestGenerateFeed6Month(unittest.TestCase):
         # South_Node is calculated (like aether), not a moving provider body.
         self.assertNotIn("South_Node", moving_names)
 
+    def test_swiss_optional_fields_do_not_change_existing_longitudes(self):
+        dt = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
+        jd = six.swe.julday(dt.year, dt.month, dt.day, 0)
+        base, _ = six.swe.calc_ut(jd, six.swe.MOON)
+        moon = six.fetch_swiss_point({"name": "Moon", "category": "core_bodies"}, dt, {})
+        self.assertAlmostEqual(base[0], moon["ecl_lon_deg"], places=10)
+        self.assertAlmostEqual(base[1], moon["ecl_lat_deg"], places=10)
+        self.assertGreater(moon["distance_au"], 0)
+        self.assertIn("longitude_speed", moon)
+        self.assertIn("latitude_speed", moon)
+        node = six.fetch_swiss_point({"name": "True_Node", "category": "lunar_nodes"}, dt, {})
+        self.assertNotIn("distance_au", node)
+
     def test_small_body_ids_preserve_semicolons(self):
         chiron = {"name": "Chiron", "category": "centaurs", "horizons_id": "2060"}
         self.assertEqual("2060;", six._normalize_horizons_id(chiron))
