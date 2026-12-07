@@ -10,12 +10,12 @@ from scripts import generate_feed_6month as six
 
 
 class TestGenerateFeed6Month(unittest.TestCase):
-    def test_every_other_day_samples_cover_182_day_horizon(self):
+    def test_every_other_day_samples_cover_nine_calendar_months(self):
         start = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
-        samples = six._forecast_samples(start, six.SAMPLE_DAYS)
-        self.assertEqual(91, len(samples))
+        samples = six._forecast_samples(start)
+        self.assertEqual(137, len(samples))
         self.assertEqual(start.date(), samples[0].date())
-        self.assertEqual((start + datetime.timedelta(days=180)).date(), samples[-1].date())
+        self.assertEqual(datetime.date(2026, 9, 30), samples[-1].date())
         self.assertTrue(all(b - a == datetime.timedelta(days=2) for a, b in zip(samples, samples[1:])))
         self.assertEqual([samples], six._group_contiguous_dates(samples, 2))
 
@@ -602,9 +602,11 @@ class TestGenerateFeed6Month(unittest.TestCase):
              patch.object(six, "resolve_moving_body", side_effect=fake_resolve):
             data, _ = six.generate_six_month_feed(datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc))
 
-        self.assertEqual(91 * 2, data["total_points"])
-        self.assertEqual(91, data["resolved_points"])
-        self.assertTrue(math.isclose(data["coverage"], 91 / (91 * 2)))
+        self.assertEqual(137 * 2, data["total_points"])
+        self.assertEqual(137, data["resolved_points"])
+        self.assertTrue(math.isclose(data["coverage"], 0.5))
+        self.assertEqual("2026-09-30", data["meta"]["forecast_end_date"])
+        self.assertEqual(137, data["meta"]["snapshot_count"])
         one_day = next(iter(data["transits"].values()))
         self.assertIn("Regulus", one_day)
         self.assertIn("Aetheric_SunMoon_Midpoint", one_day)
@@ -651,7 +653,7 @@ class TestGenerateFeed6Month(unittest.TestCase):
             keys = [d.strftime("%Y-%m-%d") for d in passed_dt_list]
             return {k: {"ecl_lon_deg": 1.0, "ecl_lat_deg": 0.0, "source": "jpl"} for k in keys}, []
 
-        with patch.object(six, "SAMPLE_DAYS", 5), \
+        with patch.object(six, "_forecast_samples", return_value=dt_list), \
              patch.object(six, "load_catalog_targets", return_value=(fake_moving, [], [])), \
              patch.object(six, "load_fixed_stars_for_catalog", return_value={}), \
              patch.object(six, "resolve_moving_body", side_effect=fake_resolve):

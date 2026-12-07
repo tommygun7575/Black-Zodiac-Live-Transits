@@ -89,7 +89,7 @@ def sample_step_days(payload: Dict[str, Any]) -> int:
     if len(keys) < 2:
         return 1
     step = (datetime.fromisoformat(keys[1]) - datetime.fromisoformat(keys[0])).days
-    if step not in (1, 2):
+    if step not in (1, 2) or payload["meta"].get("sample_interval_days", step) != step:
         raise ValueError("Unsupported six-month sample spacing")
     return step
 
@@ -319,7 +319,9 @@ def build_derived(payload: Dict[str, Any], source_file: str) -> Dict[str, Any]:
 
 
 def derived_paths(raw_path: Path) -> Dict[str, Path]:
-    stem = raw_path.stem[len("feed_overlay_6month_"):] if raw_path.stem.startswith("feed_overlay_6month_") else raw_path.stem
+    stem = raw_path.stem
+    for prefix in ("feed_overlay_6month_", "feed_overlay_9month_"):
+        stem = stem.removeprefix(prefix)
     return {
         "derived": DERIVED_DIR / f"sixmonth_derived_{stem}.json",
         "natal_reference": DERIVED_DIR / f"sixmonth_transit_to_natal_reference_{stem}.json",
@@ -333,9 +335,10 @@ def write_json(path: Path, obj: Any) -> None:
 
 def latest_raw() -> Path:
     def stamp(f: Path):
-        raw = f.stem[len("feed_overlay_6month_"):].removesuffix("_Pacific")
+        raw = f.stem.split("month_", 1)[1].removesuffix("_Pacific")
         return datetime.strptime(raw, "%b-%d-%Y_%I-%M%p")
-    return max((ROOT / "docs").glob("feed_overlay_6month_*.json"), key=stamp)
+    docs = ROOT / "docs"
+    return max((*docs.glob("feed_overlay_6month_*.json"), *docs.glob("feed_overlay_9month_*.json")), key=stamp)
 
 
 def latest_daily_feed() -> Optional[Path]:

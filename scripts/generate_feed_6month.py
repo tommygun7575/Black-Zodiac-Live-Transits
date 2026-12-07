@@ -18,6 +18,7 @@ import pytz
 import requests
 from astroquery.jplhorizons import Horizons
 from dateutil import parser as date_parser
+from dateutil.relativedelta import relativedelta
 
 from scripts.utils.coords import ra_dec_to_ecl
 from scripts.utils.frames import (
@@ -55,7 +56,7 @@ FIXED_STARS_FALLBACK = ROOT / "data" / "fixed_stars.json"
 EPHE_PATH = ROOT / "ephe"
 swe.set_ephe_path(str(EPHE_PATH))
 
-SAMPLE_DAYS = 182
+HORIZON_MONTHS = 9
 SAMPLE_STEP_DAYS = 2
 
 HORIZONS_LOCATION = "500@399"
@@ -151,11 +152,13 @@ def _date_key(dt: datetime.datetime) -> str:
 
 def _forecast_samples(
     start_dt: datetime.datetime,
-    days: int = SAMPLE_DAYS,
+    days: Optional[int] = None,
 ) -> List[datetime.datetime]:
     """Sample every other day within the unchanged `days`-day UTC horizon."""
 
     start = start_dt.astimezone(datetime.timezone.utc)
+    if days is None:
+        days = ((start + relativedelta(months=HORIZON_MONTHS)).date() - start.date()).days
 
     return [
         start + datetime.timedelta(days=offset)
@@ -2222,12 +2225,7 @@ def generate_six_month_feed(
         )
     )
 
-    dt_list = (
-        _forecast_samples(
-            utc_now,
-            SAMPLE_DAYS,
-        )
-    )
+    dt_list = _forecast_samples(utc_now)
 
     date_keys = [
         _date_key(dt)
@@ -2426,7 +2424,7 @@ def generate_six_month_feed(
         dt_list[0]
     )
 
-    end_range = start_range + datetime.timedelta(days=SAMPLE_DAYS - 1)
+    end_range = start_range + relativedelta(months=HORIZON_MONTHS) - datetime.timedelta(days=1)
 
     data: Dict[
         str,
@@ -2461,7 +2459,12 @@ def generate_six_month_feed(
                 ).isoformat(),
 
             "type":
-                "6-month overlay",
+                "9-month overlay",
+
+            "forecast_start_date": start_range.date().isoformat(),
+            "forecast_end_date": end_range.date().isoformat(),
+            "sample_interval_days": SAMPLE_STEP_DAYS,
+            "snapshot_count": len(dt_list),
 
             "range_utc": [
                 start_range.isoformat(),
@@ -2589,7 +2592,7 @@ def main() -> None:
     )
 
     filename = (
-        "feed_overlay_6month_"
+        "feed_overlay_9month_"
         f"{pacific.strftime('%b-%d-%Y_%I-%M%p')}"
         "_Pacific.json"
     )

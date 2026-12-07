@@ -1,4 +1,4 @@
-name: Transits 6-Month Overlay
+name: Transits 9-Month Overlay
 
 on:
   schedule:
@@ -51,50 +51,56 @@ jobs:
         run: |
           python -m unittest discover -s tests -v
 
-      - name: Generate 6-month overlay
+      - name: Generate 9-month overlay
         env:
           PYTHONPATH: ${{ github.workspace }}
         run: |
           python scripts/generate_feed_6month.py
 
-      - name: Validate 6-month overlay schema
+      - name: Validate 9-month overlay schema
         env:
           PYTHONPATH: ${{ github.workspace }}
         run: |
           # Pick newest by the timestamp in the filename (Mon-DD-YYYY_HH-MMAM),
           # not lexical order (which would rank "Sep" after "Oct").
-          LATEST=$(python -c 'import datetime as d,pathlib as p; print(max(p.Path("docs").glob("feed_overlay_6month_*.json"), key=lambda f: d.datetime.strptime(f.stem[len("feed_overlay_6month_"):].removesuffix("_Pacific"), "%b-%d-%Y_%I-%M%p")))')
+          LATEST=$(python -c 'import datetime as d,pathlib as p; print(max(p.Path("docs").glob("feed_overlay_9month_*.json"), key=lambda f: d.datetime.strptime(f.stem[len("feed_overlay_9month_"):].removesuffix("_Pacific"), "%b-%d-%Y_%I-%M%p")))')
           echo "Validating $LATEST"
           python scripts/validate_output_schema.py "$LATEST" \
             --schema schemas/sixmonth_overlay.schema.json
           echo "Asserting geocentric of-date frame for $LATEST"
           python scripts/check_feed_frames.py "$LATEST"
 
-      - name: Validate 6-month overlay coverage
+      - name: Validate 9-month overlay coverage
         run: |
           python - <<'PY'
           import json
           from pathlib import Path
           from datetime import datetime, timedelta
           def _stamp(f):
-              # feed_overlay_6month_Oct-07-2026_11-45AM_Pacific.json
-              raw = f.stem[len("feed_overlay_6month_"):].removesuffix("_Pacific")
+              # feed_overlay_9month_Oct-07-2026_11-45AM_Pacific.json
+              raw = f.stem[len("feed_overlay_9month_"):].removesuffix("_Pacific")
               return datetime.strptime(raw, "%b-%d-%Y_%I-%M%p")
           # Lexical sort ranks "Sep-..." after "Oct-...", so order by timestamp.
-          files = sorted(Path("docs").glob("feed_overlay_6month_*.json"), key=_stamp)
+          files = sorted(Path("docs").glob("feed_overlay_9month_*.json"), key=_stamp)
           if not files:
-              raise SystemExit("No 6-month overlay files found")
+              raise SystemExit("No 9-month overlay files found")
           latest = files[-1]
           payload = json.loads(latest.read_text(encoding="utf-8"))
           if "transits" not in payload:
-              raise SystemExit("6-month feed missing transits")
+              raise SystemExit("9-month feed missing transits")
           days = payload["transits"]
-          from scripts.generate_feed_6month import SAMPLE_DAYS, SAMPLE_STEP_DAYS
-          start, end = (datetime.fromisoformat(t.replace("Z", "+00:00")) for t in payload["meta"]["range_utc"])
+          from dateutil.relativedelta import relativedelta
+          from scripts.generate_feed_6month import HORIZON_MONTHS, SAMPLE_STEP_DAYS
+          meta = payload["meta"]
+          start, end = (datetime.fromisoformat(t.replace("Z", "+00:00")) for t in meta["range_utc"])
+          expected_end = start + relativedelta(months=HORIZON_MONTHS) - timedelta(days=1)
           expected = [(start + timedelta(days=i)).date().isoformat()
-                      for i in range(0, SAMPLE_DAYS, SAMPLE_STEP_DAYS)]
-          if end - start != timedelta(days=SAMPLE_DAYS - 1) or list(days) != expected:
-              raise SystemExit(f"Expected {len(expected)} every-other-day samples in the unchanged six-month horizon, got {len(days)}")
+                      for i in range(0, (expected_end - start).days + 1, SAMPLE_STEP_DAYS)]
+          if (end != expected_end or list(days) != expected
+              or meta["snapshot_count"] != len(expected) or meta["sample_interval_days"] != SAMPLE_STEP_DAYS
+              or meta["forecast_start_date"] != start.date().isoformat()
+              or meta["forecast_end_date"] != end.date().isoformat()):
+              raise SystemExit(f"Expected {len(expected)} every-other-day samples through {expected_end.date()}, got {len(days)}")
           sample_day = next(iter(days.values()))
           for required in ("Sun", "Moon", "True_Node", "Mean_Node", "South_Node",
                            "Aetheric_SunMoon_Midpoint", "Regulus"):
@@ -112,7 +118,7 @@ jobs:
           for name in aether_names:
               if name not in sample_day:
                   raise SystemExit(f"Sample day missing aether point {name}")
-          print(f"[OK] 6-month feed validated: {latest}")
+          print(f"[OK] 9-month feed validated: {latest}")
           print(f"     days={len(days)} coverage={payload.get('coverage')}")
           PY
 
@@ -125,21 +131,21 @@ jobs:
           # Derived files live in docs/derived/ (separate from raw feed data).
           python scripts/validate_sixmonth_derived.py
 
-      - name: Commit & push 6-month overlay
+      - name: Commit & push 9-month overlay
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add docs/feed_overlay_6month_*.json
+          git add docs/feed_overlay_9month_*.json
           if [ "${{ steps.derived_validate.outcome }}" = "success" ]; then
             git add docs/derived/sixmonth_*.json
           else
             echo "Derived layer validation failed: raw feed committed, derived files withheld"
           fi
-          git commit -m "🔄 Update 6-month overlay feed" || echo "No changes to commit"
+          git commit -m "🔄 Update 9-month overlay feed" || echo "No changes to commit"
           git push
 
       - name: Fail if derived layer validation failed
         if: steps.derived_validate.outcome != 'success'
         run: |
-          echo "Six-month derived layer validation failed (raw feed was still committed)."
+          echo "Nine-month derived layer validation failed (raw feed was still committed)."
           exit 1
