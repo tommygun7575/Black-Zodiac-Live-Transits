@@ -1,0 +1,91 @@
+{
+  "calendar_days_between_samples": 2,
+  "end_date_inclusive": "2027-09-06",
+  "field_counts": {
+    "declination": 10686,
+    "distance_au": 7261,
+    "ecl_lat_deg": 10686,
+    "ecl_lon_deg": 10686,
+    "epoch_utc": 10686,
+    "latitude_speed": 274,
+    "longitude_speed": 274,
+    "right_ascension": 10686
+  },
+  "frame": "GEOCENTRIC_APPARENT_ECLIPTIC_TRUE_EQUINOX_OF_DATE",
+  "generated_at_pacific": "2026-12-07T12:55:12.307254-08:00",
+  "generated_at_utc": "2026-12-07T20:55:12.307254+00:00",
+  "limits": {
+    "catalog_sources": {
+      "jpl": "https://ssd.jpl.nasa.gov/horizons/manual.html",
+      "miriade": "https://vo.imcce.fr/webservices/miriade/",
+      "swiss": "https://www.astro.com/swisseph/swephprg.htm"
+    },
+    "coordinate_note": "Right ascension and declination may be derived from of-date ecliptic coordinates; raw ephemeris sweep is not independently reproduced for every body.",
+    "distance": "Positive geocentric AU where verified; JPL delta, Miriade Dobs, or Swiss range. No synthetic range for nodes or derived points.",
+    "lilith": "No core roster change. Supplemental Swiss mean and osculating lunar apogees, where calculated, are separate nonphysical points and require explicit downstream support.",
+    "motion": "Provider-native rates only where verified (Swiss/matching Miriade). JPL observer q31 supplies angles, not their ecliptic derivatives. Derived finite differences and station estimates are separate; none in raw.",
+    "nodes": "True and Mean are separate Swiss definitions; South derives from True +180 degrees. No separate Mean South invented.",
+    "time": "Nominal grid is not provider epoch. JPL may be minute precision; local calculation/derived epochs are explicitly labeled. No unsupplied row time is copied from nominal grid."
+  },
+  "objects_per_sample": 78,
+  "point_kind_counts": {
+    "derived_aether": 411,
+    "fixed_star": 2603,
+    "lunar_node": 411,
+    "physical_body": 7261
+  },
+  "prior_archive_compatibility": false,
+  "raw_bytes": 4830480,
+  "row_epoch_basis_counts": {
+    "derived_grid_epoch_not_provider_observation": 548,
+    "fixed_star_of_date_calculation_input": 2603,
+    "jpl_returned_observer_epoch": 7261,
+    "swiss_calculation_input": 274
+  },
+  "rows": 10686,
+  "sample_count": 137,
+  "sha256": "4bc6fa41315dfbe1ec9542b2d5b3a44b476e676e7811140057a961b6a6e4ea97",
+  "source_counts": {
+    "calculated": 548,
+    "fixed": 2603,
+    "jpl": 7261,
+    "swiss": 274
+  },
+  "source_field_counts": {
+    "calculated": {
+      "epoch_utc": 548,
+      "rows": 548
+    },
+    "fixed": {
+      "epoch_utc": 2603,
+      "rows": 2603
+    },
+    "jpl": {
+      "distance_au": 7261,
+      "epoch_utc": 7261,
+      "rows": 7261
+    },
+    "swiss": {
+      "epoch_utc": 274,
+      "latitude_speed": 274,
+      "longitude_speed": 274,
+      "rows": 274
+    }
+  },
+  "start_date": "2026-12-07",
+  "status": "PASS",
+  "supplemental_apogee_counts": {
+    "Lilith_Mean_Apogee": 137,
+    "Lilith_Osculating_Apogee": 137
+  },
+  "timestamped_archive": "feed_overlay_9month_Dec-07-2026_12-55PM_Pacific.json",
+  "validation_checks": [
+    "duplicate keys and non-finite values rejected",
+    "nine calendar months and two-day UTC grid",
+    "exact reviewed 78-name roster each day",
+    "coordinate ranges and provider provenance",
+    "unresolved moving positions rejected",
+    "true-axis South geometry",
+    "byte-identical stable raw and archive"
+  ]
+}
