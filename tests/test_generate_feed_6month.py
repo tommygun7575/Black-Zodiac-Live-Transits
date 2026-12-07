@@ -394,9 +394,9 @@ class TestGenerateFeed6Month(unittest.TestCase):
         fake_payload = {
             "result": {
                 "data": [
-                    {"ELon": "10.0", "ELat": "1.0"},
-                    {"ELon": "20.0", "ELat": "2.0"},
-                    {"ELon": "30.0", "ELat": "3.0"},
+                    {"Date": "2026-01-01T00:00:00Z", "ELon": "10.0", "ELat": "1.0"},
+                    {"Date": "2026-01-02T00:00:00Z", "ELon": "20.0", "ELat": "2.0"},
+                    {"Date": "2026-01-03T00:00:00Z", "ELon": "30.0", "ELat": "3.0"},
                 ]
             }
         }

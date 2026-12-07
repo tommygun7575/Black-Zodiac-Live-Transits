@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Derived motion + true-station layer for the six-month feed.
+"""Separate estimated motion and station layer for the nine-month feed.
 
-The raw six-month feed (docs/feed_overlay_6month_*.json) is NEVER modified.
+The raw nine-month feed and legacy archives are never modified. This module path is retained for compatibility.
 This module reads it and writes a SEPARATE derived file:
 
     docs/derived/sixmonth_derived_<stamp>.json
@@ -90,7 +90,7 @@ def sample_step_days(payload: Dict[str, Any]) -> int:
         return 1
     step = (datetime.fromisoformat(keys[1]) - datetime.fromisoformat(keys[0])).days
     if step not in (1, 2) or payload["meta"].get("sample_interval_days", step) != step:
-        raise ValueError("Unsupported six-month sample spacing")
+        raise ValueError("Unsupported extended forecast sample spacing")
     return step
 
 
@@ -144,7 +144,7 @@ def _polyfit2(xs: List[float], ys: List[float]) -> Tuple[float, float, float, fl
 
 
 def detect_stations(name: str, L: List[Optional[float]], speed: List[Optional[float]],
-                    times: List[datetime]) -> List[Dict[str, Any]]:
+                    times: List[datetime], sources: Optional[List[str]] = None) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     n = len(L)
     step_days = (times[1] - times[0]).total_seconds() / 86400 if n > 1 else 1.0
@@ -159,6 +159,8 @@ def detect_stations(name: str, L: List[Optional[float]], speed: List[Optional[fl
         h = int(window_days / step_days)
         # turning sample = extreme of unwrapped longitude among i, i+1
         lo, hi = max(0, i - h), min(n - 1, i + 1 + h)
+        if sources is not None and (not sources[i] or any(z != sources[i] for z in sources[lo:hi+1])):
+            continue
         idx = [j for j in range(lo, hi + 1) if L[j] is not None]
         uw = unwrap([L[j] for j in idx])
         xs = [float(j - i) for j in idx]
@@ -183,6 +185,7 @@ def detect_stations(name: str, L: List[Optional[float]], speed: List[Optional[fl
         t = times[i] + (times[i + 1] - times[i]) * xv
         rec.update({
             "timestamp_utc": iso_z(t),
+            "time_status": "sampled_station_estimate_not_exact_observation",
             "timestamp_precision": f"about +/- {step_days / 2:g} day for slow bodies (flat motion near station); {step_days:g}-day sampling",
             "longitude": lon,
             "bracket_samples_utc": [iso_z(times[i]), iso_z(times[i + 1])],
@@ -251,6 +254,11 @@ def build_derived(payload: Dict[str, Any], source_file: str) -> Dict[str, Any]:
         cat = body_category(name, first_day.get(name) or {}, cats)
         L = series_for(payload, keys, name)
         sp, meth = finite_difference_speed(L, step_days)
+        row_sources = [(payload["transits"][k].get(name) or {}).get("source") for k in keys]
+        for i, value in enumerate(sp):
+            if value is not None and (not row_sources[i] or
+               any(z != row_sources[i] for z in row_sources[max(0,i-1):min(len(keys),i+2)])):
+                sp[i], meth[i] = None, "unresolved_provider_transition"
         eligible = station_eligible(name, cat)
         if cat == "fixed_stars":
             motion = ["fixed" if s is not None else "unresolved" for s in sp]
@@ -267,7 +275,7 @@ def build_derived(payload: Dict[str, Any], source_file: str) -> Dict[str, Any]:
             "max_abs_daily_step_deg": max_jump,
         }
         if eligible:
-            stations.extend(detect_stations(name, L, sp, times))
+            stations.extend(detect_stations(name, L, sp, times, row_sources))
         wrap_checks.append(max_jump)
     stations.sort(key=lambda s: s["timestamp_utc"])
     xcheck = swiss_station_crosscheck(stations)
@@ -290,7 +298,9 @@ def build_derived(payload: Dict[str, Any], source_file: str) -> Dict[str, Any]:
             "authority": "derived; never overrides a newer valid daily longitude_speed",
         },
         "station_rules": {
-            "authoritative_station_detector": True,
+            "authoritative_station_detector": False,
+            "status": "derived estimates only, never exact events or provider-native rates",
+            "continuity": "Same-provider windows only; provider transitions are not bridged.",
             "eligible": "physical moving bodies only",
             "excluded": ["fixed stars", "Aether points", "Sun", "Moon", "lunar nodes (unless approved later)"],
             "station_retrograde": "derived speed + -> -",
@@ -338,7 +348,7 @@ def latest_raw() -> Path:
         raw = f.stem.split("month_", 1)[1].removesuffix("_Pacific")
         return datetime.strptime(raw, "%b-%d-%Y_%I-%M%p")
     docs = ROOT / "docs"
-    return max((*docs.glob("feed_overlay_6month_*.json"), *docs.glob("feed_overlay_9month_*.json")), key=stamp)
+    return max(docs.glob("feed_overlay_9month_*.json"), key=stamp)
 
 
 def latest_daily_feed() -> Optional[Path]:
@@ -367,7 +377,7 @@ def run(raw_path: Path, natal_source: Optional[Path] = None) -> Dict[str, Path]:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Six-month derived speed/station layer (+ reference transit-to-natal)")
+    ap = argparse.ArgumentParser(description="Nine-month derived speed/station estimates (+ reference transit-to-natal)")
     ap.add_argument("raw", nargs="?", help="raw six-month feed (default: newest by filename timestamp)")
     ap.add_argument("--natal", help="natal source (daily feed with natal_chart, natal snapshot, or generic points JSON)")
     a = ap.parse_args()

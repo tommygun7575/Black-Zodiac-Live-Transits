@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""6-month transit feed generator — ZodiacOracle.SixMonthTransit.v3."""
+"""Nine-month transit feed generator (legacy import path retained)."""
 
 from __future__ import annotations
 
@@ -148,6 +148,45 @@ def _iso_utc(dt: datetime.datetime) -> str:
 
 def _date_key(dt: datetime.datetime) -> str:
     return dt.strftime("%Y-%m-%d")
+
+
+def _returned_utc(raw: Any) -> Optional[datetime.datetime]:
+    """Parse an explicit provider epoch. No indexed timestamp substitution."""
+    if raw is None or np.ma.is_masked(raw):
+        return None
+    try:
+        stamp = date_parser.parse(str(raw).replace("A.D. ", "").strip())
+    except (ValueError, TypeError, OverflowError):
+        return None
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=datetime.timezone.utc)
+    return stamp.astimezone(datetime.timezone.utc)
+
+
+def _miriade_optional(point: Dict[str, Any], row: Dict[str, Any], payload: Dict[str, Any]) -> None:
+    """Only take physical fields whose returned quantity, unit and frame are explicit."""
+    unit = {str(k).lower(): str(v).lower() for k,v in (payload.get("unit") or {}).items()}
+    ephem = payload.get("ephemeris") or {}
+    frame = ephem.get("reference_frame") or {}
+    accepted = (str(ephem.get("time_scale")).lower() == "utc" and frame.get("plane") == "ecliptic"
+                and frame.get("center") == "geocenter" and "of the date" in str(frame.get("type")).lower()
+                and "apparent" in str(frame.get("type")).lower())
+    if not accepted:
+        return
+    if unit.get("dobs") == "au" and _is_valid_number(row.get("dobs")) and float(row["dobs"]) > 0:
+        point["distance_au"] = float(row["dobs"])
+        point["distance_source"] = "miriade_dobs"
+    mu_lat, mu_lon = row.get("mulat"), row.get("muloncoslat")
+    cos_lat = math.cos(math.radians(point["ecl_lat_deg"]))
+    if unit.get("mulat") == "arcsec/min" and _is_valid_number(mu_lat):
+        point["latitude_speed"] = float(mu_lat) * 0.4
+        point["latitude_speed_source"] = "miriade_native_ecliptic_muLat"
+    if unit.get("muloncoslat") == "arcsec/min" and _is_valid_number(mu_lon) and abs(cos_lat) > 1e-6:
+        lon_rate = float(mu_lon) * 0.4 / cos_lat
+        point["longitude_speed"] = lon_rate
+        point["longitude_speed_source"] = "miriade_native_ecliptic_muLoncosLat_div_cosLat"
+        if lon_rate:
+            point["retrograde"] = lon_rate < 0
 
 
 def _forecast_samples(
@@ -818,7 +857,7 @@ def fetch_horizons_range(
                 )
 
                 print(
-                    f"[6M] {body_name}: "
+                    f"[9M] {body_name}: "
                     f"JPL range request timed out "
                     f"after "
                     f"{REQUEST_TIMEOUT_HORIZONS}s"
@@ -827,7 +866,7 @@ def fetch_horizons_range(
             else:
 
                 print(
-                    f"[6M] {body_name}: "
+                    f"[9M] {body_name}: "
                     f"JPL range request failed: "
                     f"{exc}"
                 )
@@ -846,7 +885,7 @@ def fetch_horizons_range(
                 )
 
                 print(
-                    f"[6M] {body_name}: "
+                    f"[9M] {body_name}: "
                     f"retry "
                     f"{attempt + 1}/"
                     f"{JPL_RETRY_ATTEMPTS - 1}"
@@ -867,7 +906,7 @@ def fetch_horizons_range(
         )
 
         print(
-            f"[6M] {body_name}: "
+            f"[9M] {body_name}: "
             "JPL unresolved; "
             "continuing to next provider"
         )
@@ -913,7 +952,7 @@ def fetch_horizons_range(
             _parse_row_date(
                 row,
                 colnames,
-                fallback_dt,
+                None,  # require an explicit provider date/JD
             )
         )
 
@@ -953,13 +992,22 @@ def fetch_horizons_range(
             "ecl_lat_deg": lat,
             "source": "jpl",
         }
+        stamp = _returned_utc(row["datetime_str"]) if "datetime_str" in colnames else None
+        if stamp is None and "datetime_jd" in colnames and _is_valid_number(row["datetime_jd"]):
+            stamp = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc) + datetime.timedelta(days=float(row["datetime_jd"]) - 2440587.5)
+        if stamp is not None and abs((stamp - expected_dt).total_seconds()) <= 61:
+            results[key]["epoch_utc"] = stamp.isoformat()
+            results[key]["epoch_source"] = "jpl_returned_observer_epoch"
+        if stamp is not None and abs((stamp - expected_dt).total_seconds()) > 61:
+            del results[key]
+            continue
         # JPL observer range (delta) is geocentric AU; r would be heliocentric.
         if "delta" in colnames and _is_valid_number(row["delta"]) and float(row["delta"]) > 0:
             results[key]["distance_au"] = float(row["delta"])
             results[key]["distance_source"] = "jpl_observer_delta"
 
     print(
-        f"[6M] {body_name}: "
+        f"[9M] {body_name}: "
         f"JPL resolved "
         f"{len(results)}/"
         f"{len(ordered)} points"
@@ -1182,7 +1230,7 @@ def fetch_miriade_range(
     except Exception as exc:
 
         print(
-            f"[6M] {body_name}: "
+            f"[9M] {body_name}: "
             f"Miriade range failed: "
             f"{exc}"
         )
@@ -1243,7 +1291,7 @@ def fetch_miriade_range(
         row_date = (
             _parse_miriade_row_date(
                 row,
-                fallback_dt,
+                None,  # require an explicit provider date/JD
             )
         )
 
@@ -1294,10 +1342,14 @@ def fetch_miriade_range(
             "source":
                 "miriade",
         }
-        delta = row.get("delta")
-        if _is_valid_number(delta) and float(delta) > 0:
-            results[key]["distance_au"] = float(delta)
-            results[key]["distance_source"] = "miriade_observer_delta"
+        stamp = _returned_utc(row.get("date") or row.get("datetime_str") or row.get("epoch"))
+        if stamp is not None and abs((stamp - expected_dt).total_seconds()) <= 1 and str((payload.get("ephemeris") or {}).get("time_scale")).upper() == "UTC":
+            results[key]["epoch_utc"] = stamp.isoformat()
+            results[key]["epoch_source"] = "miriade_returned_utc_epoch"
+            _miriade_optional(results[key], row, payload)
+        if stamp is not None and abs((stamp - expected_dt).total_seconds()) > 1:
+            del results[key]
+            continue
 
         stats[
             "miriade_points_resolved"
@@ -1310,7 +1362,7 @@ def fetch_miriade_range(
         )
 
     print(
-        f"[6M] {body_name}: "
+        f"[9M] {body_name}: "
         f"Miriade resolved "
         f"{len(results)}/"
         f"{len(ordered)} points"
@@ -1868,7 +1920,7 @@ def resolve_moving_body(
     if not chain:
 
         print(
-            f"[6M] WARNING: "
+            f"[9M] WARNING: "
             f"{body_name} has no "
             "valid provider"
         )
@@ -1909,7 +1961,7 @@ def resolve_moving_body(
     )
 
     print(
-        f"[6M] {body_name} providers: "
+        f"[9M] {body_name} providers: "
         f"{chain_labels}"
     )
 
@@ -1974,7 +2026,7 @@ def resolve_moving_body(
                 except Exception as exc:
 
                     print(
-                        f"[6M] "
+                        f"[9M] "
                         f"{body_name}: "
                         f"JPL range failure: "
                         f"{exc}"
@@ -2054,7 +2106,7 @@ def resolve_moving_body(
                 except Exception as exc:
 
                     print(
-                        f"[6M] "
+                        f"[9M] "
                         f"{body_name}: "
                         f"Miriade range failure: "
                         f"{exc}"
@@ -2139,7 +2191,7 @@ def resolve_moving_body(
     ]
 
     print(
-        f"[6M] "
+        f"[9M] "
         f"{body_name}: "
         f"resolved "
         f"{len(resolved)}/"
@@ -2397,7 +2449,6 @@ def generate_six_month_feed(
                 fixed_star_names,
                 reference_dt=day_dt,
             )
-            or fixed_star_positions
         )
 
         day_obliquity = true_obliquity_deg(
@@ -2432,6 +2483,43 @@ def generate_six_month_feed(
             day_obliquity,
         )
 
+        for name, point in day_transits.items():
+            if point["source"] in ("swiss","fixed","calculated"):
+                point["epoch_utc"] = day_dt.isoformat()
+                point["epoch_source"] = {
+                    "swiss": "swiss_calculation_input",
+                    "fixed": "fixed_star_of_date_calculation_input",
+                    "calculated": "derived_grid_epoch_not_provider_observation",
+                }[point["source"]]
+            point["point_kind"] = ("lunar_node" if name in ("True_Node","Mean_Node","South_Node")
+                else "derived_aether" if name in aether_names else "fixed_star" if point["source"]=="fixed"
+                else "physical_body")
+
+    supplemental_apogees = {}
+    for day, epoch in zip(date_keys, dt_list):
+        points = {}
+        for name, definition, code in (
+            ("Lilith_Mean_Apogee", "SE_MEAN_APOG", swe.MEAN_APOG),
+            ("Lilith_Osculating_Apogee", "SE_OSCU_APOG", swe.OSCU_APOG),
+        ):
+            try:
+                vals, flags = swe.calc_ut(jd_ut(epoch), code, swe.FLG_SWIEPH | swe.FLG_SPEED)
+            except swe.Error:
+                continue
+            if len(vals) < 2 or not all(_is_valid_number(v) for v in vals[:2]):
+                continue
+            lon, lat = _normalize_lon(float(vals[0])), float(vals[1])
+            ra, dec = ecliptic_to_equatorial(lon, lat, true_obliquity_deg(jd_ut(epoch)))
+            point = {"ecl_lon_deg":lon,"ecl_lat_deg":lat,"right_ascension":ra,"declination":dec,
+                     "source":"swiss","point_kind":"calculated_lunar_apogee","definition":definition,
+                     "epoch_utc":epoch.isoformat(),"epoch_source":"swiss_calculation_input"}
+            if flags & swe.FLG_SPEED and len(vals) >= 5:
+                for field,val in (("longitude_speed", vals[3]), ("latitude_speed", vals[4])):
+                    if _is_valid_number(val):
+                        point[field] = float(val)
+                        point[field+"_source"] = "swiss_direct_ecliptic_rate"
+            points[name] = point
+        supplemental_apogees[day] = points
     duration = (
         time.perf_counter()
         - started
@@ -2450,12 +2538,14 @@ def generate_six_month_feed(
 
     end_range = start_range + relativedelta(months=HORIZON_MONTHS) - datetime.timedelta(days=1)
 
+    generated = datetime.datetime.now(datetime.timezone.utc)
+    pacific_zone = pytz.timezone("America/Los_Angeles")
     data: Dict[
         str,
         Any,
     ] = {
         "engine_version":
-            "ZodiacOracle.SixMonthTransit.v3",
+            "ZodiacOracle.NineMonthTransit.v1",
 
         "provenance": {
             "catalog_path": "config/celestial_catalog.json",
@@ -2471,16 +2561,10 @@ def generate_six_month_feed(
 
         "meta": {
             "generated_at_utc":
-                datetime.datetime.now(
-                    datetime.timezone.utc
-                ).isoformat(),
+                generated.isoformat(),
 
             "generated_at_pacific":
-                datetime.datetime.now(
-                    pytz.timezone(
-                        "America/Los_Angeles"
-                    )
-                ).isoformat(),
+                generated.astimezone(pacific_zone).isoformat(),
 
             "type":
                 "9-month overlay",
@@ -2490,11 +2574,14 @@ def generate_six_month_feed(
             "sample_interval_days": SAMPLE_STEP_DAYS,
             "snapshot_count": len(dt_list),
             "nominal_sample_timestamps_utc": {day: dt.isoformat() for day, dt in zip(date_keys, dt_list)},
+            "nominal_sample_timestamps_pacific": {day: dt.astimezone(pacific_zone).isoformat() for day, dt in zip(date_keys, dt_list)},
+            "range_pacific": [dt.astimezone(pacific_zone).isoformat() for dt in (start_range,end_range)],
+            "pacific_zone": "America/Los_Angeles",
             "coordinate_epoch": "of each sample date",
             "field_units": {"ecl_lon_deg": "deg", "ecl_lat_deg": "deg", "right_ascension": "deg", "declination": "deg",
                             "distance_au": "AU", "longitude_speed": "deg/day", "latitude_speed": "deg/day"},
             "time_basis": "Nominal grid preserves UTC time of day. JPL range queries use minute precision; do not infer sub-minute source precision.",
-            "motion_basis": "Swiss direct ecliptic rates only where returned; separate derived report handles sampled stations. Unavailable fields are omitted.",
+            "motion_basis": "Swiss direct and unit-verified Miriade ecliptic rates only where returned. Sampled finite differences and station estimates are separate; not raw observations.",
 
             "range_utc": [
                 start_range.isoformat(),
@@ -2520,6 +2607,10 @@ def generate_six_month_feed(
         "coordinate_frame": "GEOCENTRIC_APPARENT_ECLIPTIC_TRUE_EQUINOX_OF_DATE",
         "transits":
             transits,
+        "supplemental_calculated_points": {
+            "note": "Not included in the fixed 78-target roster. Lunar apogee definitions are distinct and not physical bodies.",
+            "transits": supplemental_apogees,
+        },
 
         "coverage":
             coverage,
@@ -2614,13 +2705,7 @@ def main() -> None:
         generate_six_month_feed()
     )
 
-    pacific = (
-        datetime.datetime.now(
-            pytz.timezone(
-                "America/Los_Angeles"
-            )
-        )
-    )
+    pacific = datetime.datetime.fromisoformat(data["meta"]["generated_at_pacific"])
 
     filename = (
         "feed_overlay_9month_"
@@ -2634,10 +2719,12 @@ def main() -> None:
         / filename
     )
 
-    write_output_atomic(
-        outpath,
-        data,
-    )
+    if outpath.exists():
+        raise FileExistsError(f"Refusing to overwrite timestamped archive: {outpath}")
+    write_output_atomic(outpath, data)
+    if github_output := os.environ.get("GITHUB_OUTPUT"):
+        with open(github_output, "a", encoding="utf-8") as handle:
+            handle.write(f"archive={outpath.relative_to(ROOT)}\n")
 
     # Derived layer (separate files under docs/derived/; raw feed untouched):
     # finite-difference speeds, authoritative true stations and the reference
@@ -2649,10 +2736,10 @@ def main() -> None:
         for label, path in derived_paths.items():
             print(f"   derived {label:<18}: {path}")
     except Exception as exc:  # raw feed is still written; CI validates derived separately
-        print(f"[WARN] six-month derived layer failed: {exc}")
+        print(f"[WARN] nine-month derived layer failed: {exc}")
 
     print(
-        "✅ 6-month feed generation complete"
+        "✅ 9-month feed generation complete"
     )
 
     print(
